@@ -1,0 +1,50 @@
+diff --git a/libraries/SITL/SIM_GPS.cpp b/libraries/SITL/SIM_GPS.cpp
+index 917c7c4ccf..4d413dd79c 100644
+--- a/libraries/SITL/SIM_GPS.cpp
++++ b/libraries/SITL/SIM_GPS.cpp
+@@ -571,6 +571,45 @@ void GPS::update()
+     if (params.jam == 1) {
+         simulate_jamming(d);
+     }
++// CPS-Sec Lab 2 / Part 3: Controlled GPS Spoofing
++// =====================================================================
++// Goal: cause the drone to physically arrive at (ATTACK_LAT, ATTACK_LON,
++// ATTACK_ALT) while it executes the unmodified straight.txt mission.
++//
++// Idea: the autopilot drives the drone toward (waypoint - perceived_pos).
++// If perceived_pos = real_pos - (attack - waypoint), then the drone is
++// driven toward (attack - real_pos), i.e. toward the attack target.
++{
++    //Attack target
++    const double ATTACK_LAT = -35.355540;
++    const double ATTACK_LON =  149.165085;
++    const float  ATTACK_ALT =  100.0f;
++
++    //waypoint from straight.txt ---
++    const double WP_LAT = -35.363262;
++    const double WP_LON =  149.159778;
++    const float  WP_ALT =  100.0f;
++
++    //Constant offset
++    const double offset_lat = ATTACK_LAT - WP_LAT;   //  0.007722
++    const double offset_lon = ATTACK_LON - WP_LON;   //  0.005307
++    const float  offset_alt = ATTACK_ALT - WP_ALT;   //  0.0
++
++    const uint32_t SPOOF_START_MS = 25000;
++    static bool spoof_announced = false;
++
++    if (now_ms > SPOOF_START_MS) {
++        d.latitude  -= offset_lat;
++        d.longitude -= offset_lon;
++        d.altitude  -= offset_alt;
++
++        if (!spoof_announced) {
++            GCS_SEND_TEXT(MAV_SEVERITY_WARNING,
++                          "CONTROLLED SPOOF ACTIVE (Lab 2 Part 3)");
++            spoof_announced = true;
++        }
++    }
++}   
+ 
+     backend->publish(&d);
+ }

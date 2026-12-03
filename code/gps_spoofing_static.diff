@@ -1,0 +1,34 @@
+diff --git a/libraries/SITL/SIM_GPS.cpp b/libraries/SITL/SIM_GPS.cpp
+index 917c7c4ccf..89bdef6c2a 100644
+--- a/libraries/SITL/SIM_GPS.cpp
++++ b/libraries/SITL/SIM_GPS.cpp
+@@ -571,6 +571,29 @@ void GPS::update()
+     if (params.jam == 1) {
+         simulate_jamming(d);
+     }
++    // Inject a constant lateral offset into the simulated GPS values to
++    // simulate a GPS spoofing attack. The injection is delayed by ~25s
++    // after boot so the drone can take off cleanly with truthful GPS and
++    // the EKF can converge before the attack begins. A GCS warning is
++    // emitted once at activation to mark the attack on the timeline.
++    {
++        const uint32_t SPOOF_START_MS = 25000;  // 25 seconds after boot
++        const double SPOOF_OFFSET_LAT = 0.01; // ~1 km north
++        const double SPOOF_OFFSET_LON = 0.01; // ~900 m east at this lat
++        static bool spoof_announced = false;
++
++        if (now_ms > SPOOF_START_MS) {
++            d.latitude  += SPOOF_OFFSET_LAT;
++            d.longitude += SPOOF_OFFSET_LON;
++
++            if (!spoof_announced) {
++                GCS_SEND_TEXT(MAV_SEVERITY_WARNING,
++                              "GPS SPOOF ACTIVE (Lab 2 Part 2)");
++                spoof_announced = true;
++            }
++        }
++    }
++    
+ 
+     backend->publish(&d);
+ }

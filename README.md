@@ -279,19 +279,20 @@ plausibility checks structurally can't.
 
 ## Repository Structure
 
+The actual code changes for each stage are included as unified diffs in [`code/`](code/) —
+apply them on top of a stock ArduPilot checkout to reproduce the attacks and detectors.
+
 ```
 .
 ├── README.md
-├── code/
-│   ├── gps_ids.cpp              # stateless + invariant detectors (ArduCopter/)
-│   ├── SIM_GPS_static_spoof.patch
-│   ├── SIM_GPS_controlled_spoof.patch
-│   ├── SIM_GPS_ramp_spoof.patch
-│   └── SIM_GPS_alt_spoof.patch
-├── logs/
-│   └── *.BIN                    # flight logs for each attack/detection scenario
-└── figures/
-    └── *.png                    # GPS vs SIMSTATE plots, map screenshots, console captures
+├── Ardupilot_installation.pdf                    # Stage 1: install & baseline flight write-up
+├── ArduPilot-sensor-manipulation.pdf             # Stage 2: GPS spoofing write-up
+├── Ardupilot-detecting-sensor-manipulation.pdf   # Stage 3: detection write-up
+└── code/
+    ├── gps_spoofing_static.diff        # Stage 2, Attack 1 — constant-offset spoof (SIM_GPS.cpp)
+    ├── gps_spoofing_controlled.diff    # Stage 2, Attack 2 — controlled spoof to an attacker-chosen target
+    └── detection_ids.diff              # Stage 3 — adds ArduCopter/gps_ids.cpp (speed + GPS/baro detectors),
+                                        #           wires them into the 10 Hz loop, plus the altitude-spoof test
 ```
 
 ## Tooling

@@ -1,0 +1,175 @@
+diff --git a/ArduCopter/Copter.cpp b/ArduCopter/Copter.cpp
+index d678fae881..7c86ab09d3 100644
+--- a/ArduCopter/Copter.cpp
++++ b/ArduCopter/Copter.cpp
+@@ -659,6 +659,8 @@ void Copter::loop_rate_logging()
+ // should be run at 10hz
+ void Copter::ten_hz_logging_loop()
+ {
++    ids_stateless_check();
++    ids_invariant_check();
+     // always write AHRS attitude at 10Hz
+     ahrs.Write_Attitude(attitude_control->get_att_target_euler_rad() * RAD_TO_DEG);
+     // log attitude controller data if we're not already logging at the higher rate
+diff --git a/ArduCopter/Copter.h b/ArduCopter/Copter.h
+index e968ba7801..e1c1c02ca9 100644
+--- a/ArduCopter/Copter.h
++++ b/ArduCopter/Copter.h
+@@ -707,6 +707,8 @@ private:
+ #endif // AP_SCRIPTING_ENABLED
+     bool is_landing() const override;
+     bool is_taking_off() const override;
++    void ids_stateless_check();
++    void ids_invariant_check();
+     void rc_loop();
+     void throttle_loop();
+     void update_batt_compass(void);
+diff --git a/libraries/SITL/SIM_GPS.cpp b/libraries/SITL/SIM_GPS.cpp
+index 917c7c4ccf..fdef30db51 100644
+--- a/libraries/SITL/SIM_GPS.cpp
++++ b/libraries/SITL/SIM_GPS.cpp
+@@ -467,6 +467,33 @@ void GPS::update()
+         longitude += _sitl->gps_init_lon_ofs;
+         altitude += _sitl->gps_init_alt_ofs;
+     }
++   // const uint32_t SPOOF_START_MS = 60000;
++    //static bool spoof_announced = false;
++
++    // --- Attack A: JUMP (caught by speed detector) ---
++    //if (now_ms > SPOOF_START_MS) {
++      //  latitude  += 0.00005;    //
++        //longitude += 0.00005;
++        //if (!spoof_announced) {
++          //  GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "GPS SPOOF JUMP (Lab 3 2A)");
++            //spoof_announced = true;
++      //  }
++    //}
++
++    {
++    const uint32_t SPOOF_START_MS = 60000;   // after takeoff + baseline learned
++    const float    ALT_OFFSET = 30.0f;       // push GPS altitude up 30 m
++    static bool announced = false;
++
++    if (now_ms > SPOOF_START_MS) {
++        altitude += ALT_OFFSET;   // baro won't follow -> gap grows -> caught
++
++        if (!announced) {
++            GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "ALT SPOOF ACTIVE (Lab 3 Part 3)");
++            announced = true;
++        }
++    }
++}
+ 
+     //Capture current position as basestation location for
+     if (!_gps_has_basestation_position &&
+diff --git a/ArduCopter/gps_ids.cpp b/ArduCopter/gps_ids.cpp
+new file mode 100644
+index 0000000000..0f5b7d936d
+--- /dev/null
++++ b/ArduCopter/gps_ids.cpp
+@@ -0,0 +1,105 @@
++#include "Copter.h"
++// Gps_attack_detection
++void Copter::ids_stateless_check()
++{
++    if (!hal.util->get_soft_armed()) {
++      return;
++    }
++    
++    // These three "remember" the previous reading between runs
++    static uint32_t previous_time_ms = 0;
++    static Location previous_position;
++    static bool     have_previous = false;
++    // Only function  if GPS has a solid lock.
++    const AP_GPS &gps_ref = AP::gps();
++    
++    //if (gps_ref.status() < AP_GPS_FixType::FIX_3D) {
++      //  have_previous = false;
++        //return;
++    //}
++    // Read the current time and where GPS says we are.
++    const uint32_t current_time_ms  = AP_HAL::millis();
++    const Location current_position = gps_ref.location();
++    // save this reading and come back next time.
++    if (!have_previous) {
++        previous_time_ms  = current_time_ms;
++        previous_position = current_position;
++        have_previous     = true;
++        return;
++    }
++    // Speed = distance / time.
++    const float seconds_passed = (current_time_ms - previous_time_ms) * 0.001f;
++    if (seconds_passed <= 0.0f) return;
++    const float metres_moved  = current_position.get_distance(previous_position);
++    const float implied_speed = metres_moved / seconds_passed;   // m/s
++
++    //GCS_SEND_TEXT(MAV_SEVERITY_INFO, "IDS dbg: speed %.1f m/s", (double)implied_speed);  // TEMP debug
++
++    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "IDS dbg: lat=%ld lon=%ld moved=%.1f dt=%.2f v=%.1f",
++                  (long)current_position.lat, (long)current_position.lng,
++                  (double)metres_moved, (double)seconds_passed, (double)implied_speed);
++                  
++    // Is the speed not normal?
++    const float SPEED_LIMIT = 25.0f;
++    if (implied_speed > SPEED_LIMIT) {
++        // Show in console
++        GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL,
++                      "IDS: GPS jump %.1f m/s > %.1f, failsafe!",
++                      (double)implied_speed, (double)SPEED_LIMIT);
++        //land now.
++        set_mode(Mode::Number::LAND, ModeReason::GPS_GLITCH);
++    }
++    // Remember this reading for next time.
++    previous_time_ms  = current_time_ms;
++    previous_position = current_position;
++}
++
++
++// Part 3: invariant detector — GPS altitude vs barometer altitude
++void Copter::ids_invariant_check()
++{
++    if (!hal.util->get_soft_armed()) {
++        return;
++    }
++
++    const AP_GPS &gps_ref = AP::gps();
++
++    static bool  baseline_learned = false;
++    static float baseline_gap = 0.0f;
++
++    // need a good GPS fix; if not, forget baseline so we relearn after recovery
++    if (gps_ref.status() < AP_GPS_FixType::FIX_3D) {
++        baseline_learned = false;
++        return;
++    }
++
++    // GPS altitude is in centimetres -> convert to metres
++    const float ids_gps_alt_m  = gps_ref.location().alt * 0.01f;
++    // Baro altitude is already in metres (AMSL)
++    const float ids_baro_alt_m = AP::baro().get_altitude_AMSL();
++
++    const float gap = ids_gps_alt_m - ids_baro_alt_m;
++
++    // Learn the normal gap once, on the first good reading
++    if (!baseline_learned) {
++        baseline_gap     = gap;
++        baseline_learned = true;
++        GCS_SEND_TEXT(MAV_SEVERITY_INFO,
++                      "IDS inv: baseline gap %.1f m learned", (double)baseline_gap);
++        return;
++    }
++
++    // How far has the gap drifted from its learned normal value?
++    const float drift = fabsf(gap - baseline_gap);
++
++    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "IDS inv dbg: gap=%.1f drift=%.1f",
++                  (double)gap, (double)drift);   // TEMP debug
++
++    const float DRIFT_LIMIT = 10.0f;   // metres
++    if (drift > DRIFT_LIMIT) {
++        GCS_SEND_TEXT(MAV_SEVERITY_CRITICAL,
++                      "IDS: GPS/baro alt mismatch %.1f m > %.1f, failsafe!",
++                      (double)drift, (double)DRIFT_LIMIT);
++        set_mode(Mode::Number::LAND, ModeReason::GPS_GLITCH);
++    }
++}
